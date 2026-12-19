@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="카드">
+<meta name="theme-color" content="#0b0b10">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>카드</title>
+</head>
+<body>
+
+<div id="msg" class="center">불러오는 중…</div>
+
+<!-- 잠금 화면: 처음 한 번 비밀번호 입력 -->
+<form id="lock" class="center" hidden autocomplete="on">
+  <div class="lock-box">
+    <div class="lock-title">카드</div>
+    <input type="text" name="username" value="cards" autocomplete="username" hidden>
+    <input id="pw" type="password" autocomplete="current-password" placeholder="비밀번호" required>
+    <button id="unlockBtn" type="submit">열기</button>
+    <div id="lockErr" class="err"></div>
+  </div>
+</form>
+
+<main id="feed" hidden></main>
+
+<div id="hud" hidden></div>
+<button id="menuBtn" type="button" aria-label="메뉴" hidden>☰</button>
+
+<!-- 카드 탭 → 전체 내용 -->
+<div id="detail" hidden>
+  <div class="d-head">
+    <div id="dMeta" class="d-meta"></div>
+    <button id="dClose" type="button">닫기</button>
+  </div>
+  <div id="dBody" class="d-body"></div>
+</div>
+
+<!-- 메뉴: 과목 선택 / 통계 / 백업 -->
+<div id="menu" hidden>
+  <div class="d-head">
+    <div class="d-meta">설정</div>
+    <button id="mClose" type="button">닫기</button>
+  </div>
+  <div class="d-body">
+    <h3>과목</h3>
+    <div id="sheetList" class="sheet-list"></div>
+    <h3>학습 현황</h3>
+    <div id="stats" class="stats"></div>
+    <h3>기록 백업</h3>
+    <p class="hint">학습 기록은 이 폰에만 저장됩니다. 홈 화면 아이콘을 지우면 기록도 지워집니다.</p>
+    <div class="row">
+      <button id="exportBtn" type="button">내보내기</button>
+      <label class="btn">가져오기<input id="importFile" type="file" accept="application/json,.json" hidden></label>
+    </div>
+    <h3>잠금</h3>
+    <div class="row"><button id="forgetBtn" type="button">저장된 비밀번호 지우기</button></div>
+    <p id="ver" class="hint"></p>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
