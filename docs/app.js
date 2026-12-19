@@ -165,7 +165,7 @@ function pick() {
 function grade(card, dwell, opened) {
   if (!opened && dwell < MIN_SEEN_MS) return;      // 스쳐 지나감 → 기록 안 함
   const st = S.c[card.id] || { n: 0, last: 0, iv: 0, h: 0 };
-  const expect = 2000 + (card.t.length + card.d.length) * 55; // 읽는 데 걸릴 예상 시간
+  const expect = 2000 + (card.t.length + plainLen(card.d)) * 55; // 읽는 데 걸릴 예상 시간
   const imp = card.x ? 0.8 : 1;                    // 기출은 간격을 덜 늘림
   if (opened || dwell > Math.max(8000, expect * 1.8)) {        // 막힘
     st.h++;
@@ -197,10 +197,39 @@ function hue(sheet) {
   return (i * 360 / Math.max(SHEETS.length, 1) + 220) % 360;
 }
 
-function hl(text) { // [정의] (개념) 같은 태그 강조
+// atLineStart: 이 조각이 줄 첫머리에서 시작하는지(서식 구간으로 잘린 조각은 아닐 수 있음)
+function hl(text, atLineStart = true) { // [정의] (개념) 같은 태그 강조
   return esc(text)
     .replace(/\[([^\]\n]{1,25})\]/g, '<span class="tag">[$1]</span>')
-    .replace(/(^|\n)\(([^)\n]{1,12})\)/g, '$1<span class="tag">($2)</span>');
+    .replace(/(^|\n)\(([^)\n]{1,12})\)/g, (m, p, t, off) =>
+      off === 0 && p === '' && !atLineStart ? m : `${p}<span class="tag">(${t})</span>`);
+}
+
+// 엑셀 글자 서식 표시(\uE000{플래그}\uE002 … \uE001, build.py 참고) → span
+const MARK = /\uE000([rbgBU]*)\uE002|\uE001/g;
+const FCLS = { r: 'fr', b: 'fb', g: 'fg', B: 'fB', U: 'fU' };
+const plainLen = s => s.replace(MARK, '').length;
+
+function rich(s, tags = true) {
+  let out = '', last = 0, open = false, lineStart = true, m;
+  const put = t => {
+    if (!t) return;
+    out += tags ? hl(t, lineStart) : esc(t);
+    lineStart = t.endsWith('\n');
+  };
+  MARK.lastIndex = 0;
+  while ((m = MARK.exec(s))) {
+    put(s.slice(last, m.index));
+    if (open) { out += '</span>'; open = false; }
+    if (m[1] !== undefined) {
+      out += `<span class="${[...m[1]].map(f => FCLS[f]).join(' ')}">`;
+      open = true;
+    }
+    last = MARK.lastIndex;
+  }
+  put(s.slice(last));
+  if (open) out += '</span>';
+  return out;
 }
 
 function renderCard(c) {
@@ -211,8 +240,8 @@ function renderCard(c) {
   el.innerHTML =
     `<div class="meta"><span class="chip">${esc(c.s)}</span>${group}${c.x ? '<span class="badge">기출</span>' : ''}</div>` +
     `<h2 class="title">${esc(c.t)}</h2>` +
-    (c.d ? `<p class="def">${hl(c.d)}</p>` : '') +
-    (c.k ? `<div class="kw"><span class="kw-label">두음·키워드</span>${esc(c.k)}</div>` : '') +
+    (c.d ? `<p class="def">${rich(c.d)}</p>` : '') +
+    (c.k ? `<div class="kw"><span class="kw-label">두음·키워드</span>${rich(c.k, false)}</div>` : '') +
     (c.b || c.n ? '<div class="more">탭해서 전체 보기</div>' : '');
   el.addEventListener('click', () => openDetail(slotOf.get(el)));
   return el;
@@ -279,9 +308,9 @@ function openDetail(slot) {
   $('#dMeta').textContent = [c.s, c.g].filter(Boolean).join(' · ');
   $('#dBody').innerHTML =
     `<h2>${esc(c.t)}</h2>` +
-    (c.b ? `<div class="d-text">${hl(c.b)}</div>` : `<div class="d-text">${hl(c.d)}</div>`) +
-    (c.n ? `<h3>비고</h3><div class="d-text">${hl(c.n)}</div>` : '') +
-    (c.k ? `<h3>두음·키워드</h3><div class="d-text">${esc(c.k)}</div>` : '');
+    (c.b ? `<div class="d-text">${rich(c.b)}</div>` : `<div class="d-text">${rich(c.d)}</div>`) +
+    (c.n ? `<h3>비고</h3><div class="d-text">${rich(c.n)}</div>` : '') +
+    (c.k ? `<h3>두음·키워드</h3><div class="d-text">${rich(c.k, false)}</div>` : '');
   $('#dBody').scrollTop = 0;
   $('#detail').hidden = false;
 }

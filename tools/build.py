@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 import openpyxl
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -28,12 +29,25 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "data.enc"
 ITER = 600_000
 
+# ===== 글자 서식 표시 =====
+# 셀 안의 색·굵게·밑줄 구간을 사용자 영역 문자로 감싼다: \uE000{플래그}\uE002 … \uE001
+#   플래그: r 빨강 / b 파랑 / g 초록 / B 굵게 / U 밑줄  (앱의 rich() 가 같은 규칙으로 해석)
+M_OPEN, M_CLOSE, M_END = "\uE000", "\uE001", "\uE002"
+MK = r"(?:\uE000[rbgBU]*\uE002|\uE001)"
+MK_RE = re.compile(MK)
+
 # [정의] (정의) [개념] (개념) [개념 정의] 같은 태그
 DEF_TAG = re.compile(r"[\[\(]\s*(?:개념\s*정의|정의|개념)\s*[\]\)]")
-# 다음 섹션 시작: 빈 줄, 또는 줄 첫머리의 [..] / (..) 태그
-SECTION_END = re.compile(r"\n\s*\n|\n\s*[\[\(][^\]\)\n]{1,25}[\]\)]")
+# 다음 섹션 시작: 빈 줄, 또는 줄 첫머리의 [..] / (..) 태그 (사이에 서식 표시가 끼어 있어도 인식)
+SECTION_END = re.compile(rf"\n\s*{MK}*\s*\n|\n\s*{MK}*[\[\(][^\]\)\n]{{1,25}}[\]\)]")
+PARA_SPLIT = re.compile(rf"\n\s*{MK}*\s*\n")
 # 기출 표기: (134회 관리), (118), 112회 모의 등
 EXAM = re.compile(r"\d{3}\s*회|\(\s*\d{3}\s*\)")
+
+
+def plain(s):
+    """서식 표시 제거"""
+    return MK_RE.sub("", s)
 
 
 def clean(v):
@@ -43,33 +57,127 @@ def clean(v):
     return str(v).replace("\r\n", "\n").strip()
 
 
+def color_flag(color):
+    """글자 색 → r/b/g. 검정·회색·테마색(기본 글자색)은 표시 안 함"""
+    if color is None or color.type != "rgb" or not isinstance(color.rgb, str) or len(color.rgb) != 8:
+        return ""
+    r, g, b = (int(color.rgb[i:i + 2], 16) for i in (2, 4, 6))
+    if max(r, g, b) - min(r, g, b) < 60:  # 무채색
+        return ""
+    if r >= g and r >= b:
+        return "r"
+    return "g" if g > b else "b"
+
+
+def font_flags(font, bold=True):
+    if font is None:
+        return ""
+    f = color_flag(font.color)
+    if bold and font.b:
+        f += "B"
+    if font.u and font.u != "none":
+        f += "U"
+    return f
+
+
+def mstrip(s):
+    """서식 표시는 남기고 앞뒤 공백만 제거"""
+    s = re.sub(rf"^(?:{MK}|\s)+", lambda m: re.sub(r"\s", "", m.group(0)), s)
+    return re.sub(rf"(?:{MK}|\s)+$", lambda m: re.sub(r"\s", "", m.group(0)), s)
+
+
+def rich(cell):
+    """셀 → 서식 표시가 들어간 문자열. 셀 전체 서식은 색·밑줄만 반영(전체 굵게는 무시)"""
+    v = cell.value
+    if v is None:
+        return ""
+    base = font_flags(cell.font, bold=False)
+    wrap = lambda t, f: f"{M_OPEN}{f}{M_END}{t}{M_CLOSE}" if f and t.strip() else t
+    if isinstance(v, CellRichText):
+        out = []
+        for part in v:
+            if isinstance(part, TextBlock):
+                out.append(wrap(part.text, font_flags(part.font)))
+            else:
+                out.append(wrap(str(part), base))
+        s = "".join(out)
+    else:
+        s = wrap(str(v), base)
+    return mstrip(s.replace("\r\n", "\n"))
+
+
 def one_line(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
 def cut(s, n):
-    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+    """글자 수(서식 표시 제외) 기준으로 자르기"""
+    if len(plain(s)) <= n:
+        return s
+    out, count = [], 0
+    for tok in re.finditer(rf"{MK}|[^\uE000\uE001]", s):
+        t = tok.group(0)
+        if not MK_RE.fullmatch(t):
+            if count >= n - 1:
+                break
+            count += 1
+        out.append(t)
+    return balance(mstrip("".join(out))) + "…"
 
 
 def lines(s):
-    """줄바꿈은 살리고 줄마다 공백 정리, 빈 줄 제거 (목록형 내용 가독성 유지)"""
-    return "\n".join(one_line(l) for l in s.split("\n") if l.strip())
+    """줄바꿈은 살리고 줄마다 공백 정리, 빈 줄 제거 (목록형 내용 가독성 유지)
+    서식 표시만 있는 줄은 버리지 않고 다음 줄 앞에 붙인다."""
+    out, pending = [], ""
+    for l in s.split("\n"):
+        if not plain(l).strip():
+            pending += "".join(MK_RE.findall(l))
+            continue
+        out.append(pending + one_line(l))
+        pending = ""
+    if pending and out:
+        out[-1] += pending
+    return "\n".join(out)
+
+
+def balance(s):
+    """잘라낸 조각의 서식 표시 짝 맞추기: 짝 없는 닫힘은 버리고, 열린 채 끝나면 닫아 줌"""
+    out, depth = [], 0
+    for tok in re.finditer(rf"{MK}|[^\uE000\uE001]+", s):
+        t = tok.group(0)
+        if t == M_CLOSE:
+            if depth == 0:
+                continue
+            depth -= 1
+        elif t.startswith(M_OPEN):
+            if depth:  # 겹침은 없지만 혹시 있으면 앞 구간을 닫고 시작
+                out.append(M_CLOSE)
+                depth -= 1
+            depth += 1
+        out.append(t)
+    return "".join(out) + M_CLOSE * depth
 
 
 def extract_def(body):
     """내용에서 정의 문장을 뽑는다. 태그가 없으면 첫 단락."""
+    return balance(_extract_def(body))
+
+
+def _extract_def(body):
     m = DEF_TAG.search(body)
     if m:
         rest = body[m.end():]
         e = SECTION_END.search(rest)
         text = rest[: e.start()] if e else rest
-        text = lines(text.lstrip(" :-\n"))
-        if text:
+        # 앞쪽 공백·':'·'-' 제거(서식 표시는 유지)
+        text = re.sub(rf"^(?:{MK}|[\s:\-])+", lambda m: "".join(MK_RE.findall(m.group(0))), text)
+        text = lines(text)
+        if plain(text).strip():
             return cut(text, 220)
     # 태그 없음: 첫 번째 비어 있지 않은 단락
-    for para in re.split(r"\n\s*\n", body):
+    for para in PARA_SPLIT.split(body):
         p = lines(para)
-        if p:
+        if plain(p).strip():
             return cut(p, 180)
     return ""
 
@@ -90,13 +198,15 @@ def sheet_label(name):
 
 
 def read_cards(xlsx):
-    wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
+    # rich_text=True: 셀 안 부분 서식을 읽음(read_only 모드에서는 지원 안 됨)
+    wb = openpyxl.load_workbook(xlsx, data_only=True, rich_text=True)
     cards, used, stats = [], set(), {}
     for ws in wb.worksheets:
-        rows = list(ws.iter_rows(values_only=True))
+        rows = list(ws.iter_rows())
         if not rows:
             continue
-        hdr = [clean(h) for h in rows[0]]
+        # P(i): 서식 없는 글자 (ID·제목·기출 판정용, 이전 버전과 같은 값) / R(i): 서식 표시 포함
+        hdr = [clean(c.value) for c in rows[0]]
         label = sheet_label(ws.title)
         n = 0
 
@@ -107,27 +217,28 @@ def read_cards(xlsx):
             ni = hdr.index("비고") if "비고" in hdr else None
             ki = next((i for i, h in enumerate(hdr) if h.startswith("키워드")), None)
             for r in rows[1:]:
-                body = clean(r[ci]) if ci < len(r) else ""
+                P = lambda i: clean(r[i].value) if i is not None and i < len(r) else ""
+                R = lambda i: rich(r[i]) if i is not None and i < len(r) else ""
+                body = P(ci)
                 if not body:
                     continue
-                group = one_line(clean(r[gi]))
-                title = one_line(clean(r[ti])) or group
-                note = clean(r[ni]) if ni is not None and ni < len(r) else ""
-                kw = clean(r[ki]) if ki is not None and ki < len(r) else ""
+                group = one_line(P(gi))
+                title = one_line(P(ti)) or group
+                rbody = R(ci)
                 cards.append({
                     "id": card_id(label, title, body, used),
                     "s": label, "g": group, "t": title,
-                    "d": extract_def(body), "b": body, "n": note, "k": kw,
+                    "d": extract_def(rbody), "b": rbody, "n": R(ni), "k": R(ki),
                     "x": 1 if EXAM.search(title + " " + body[:200]) else 0,
                 })
                 n += 1
 
         elif ws.title == "법령":  # NO / 법 / 토픽 / 비고
             for r in rows[1:]:
-                law, topic = clean(r[1]), clean(r[2])
+                law, topic = clean(r[1].value), clean(r[2].value)
                 if not (law and topic):
                     continue
-                note = clean(r[3]) if len(r) > 3 else ""
+                note = rich(r[3]) if len(r) > 3 else ""
                 cards.append({
                     "id": card_id(label, topic, law, used),
                     "s": label, "g": "법령", "t": one_line(topic),
@@ -137,13 +248,14 @@ def read_cards(xlsx):
 
         elif ws.title == "표준":  # 구분 / 표준 / 설명
             for r in rows[1:]:
-                group, std, desc = clean(r[0]), clean(r[1]), clean(r[2])
+                group, std, desc = clean(r[0].value), clean(r[1].value), clean(r[2].value)
                 if not (std and desc):
                     continue
+                rdesc = rich(r[2])
                 cards.append({
                     "id": card_id(label, std, desc, used),
                     "s": label, "g": one_line(group), "t": one_line(std),
-                    "d": cut(one_line(desc), 220), "b": desc if len(desc) > 220 else "",
+                    "d": cut(one_line(rdesc), 220), "b": rdesc if len(desc) > 220 else "",
                     "n": "", "k": "", "x": 0,
                 })
                 n += 1
@@ -166,9 +278,9 @@ def read_password():
     return pw
 
 
-def existing_salt():
+def existing_salt(out):
     try:
-        return base64.b64decode(json.loads(OUT.read_text("utf-8"))["salt"])
+        return base64.b64decode(json.loads(out.read_text("utf-8"))["salt"])
     except Exception:
         return None
 
@@ -186,6 +298,7 @@ def main():
     ap.add_argument("xlsx")
     ap.add_argument("--dump", action="store_true", help="build/cards.json 에 평문 저장(확인용)")
     ap.add_argument("--new-salt", action="store_true", help="salt 새로 생성(폰에서 비밀번호 재입력 필요)")
+    ap.add_argument("--out", type=Path, default=OUT, help="출력 경로(기본 docs/data.enc, 테스트 빌드용)")
     a = ap.parse_args()
 
     cards, stats = read_cards(a.xlsx)
@@ -199,12 +312,12 @@ def main():
         (ROOT / "build").mkdir(exist_ok=True)
         (ROOT / "build" / "cards.json").write_bytes(raw)
 
-    salt = None if a.new_salt else existing_salt()
+    salt = None if a.new_salt else existing_salt(a.out)
     salt = salt or os.urandom(16)
     enc = encrypt(gzip.compress(raw, 9), read_password(), salt)
-    OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text(json.dumps(enc), "utf-8")
-    print(f"  → {OUT} ({OUT.stat().st_size // 1024} KB, 평문 {len(raw) // 1024} KB)")
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(enc), "utf-8")
+    print(f"  → {a.out} ({a.out.stat().st_size // 1024} KB, 평문 {len(raw) // 1024} KB)")
 
 
 if __name__ == "__main__":

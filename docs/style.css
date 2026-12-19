@@ -115,6 +115,14 @@ button, .btn {
 .d-text { font-size: 16px; line-height: 1.7; white-space: pre-wrap; color: #e6e6ec; }
 .d-text .tag { color: var(--accent); }
 
+/* 엑셀 글자 서식 (어두운 배경에 맞춰 밝게) */
+.fr { color: #ff7b7b; }
+.fb { color: #84bbff; }
+.fg { color: #6fdc8c; }
+.fB { font-weight: 700; }
+.fB:not(.fr):not(.fb):not(.fg) { color: #ffffff; }
+.fU { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
 .sheet-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .sheet-list label {
   display: flex; align-items: center; gap: 6px;
