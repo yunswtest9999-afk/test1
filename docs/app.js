@@ -7,6 +7,7 @@ const MIN_SEEN_MS = 700;      // 이보다 짧게 스치면 '안 본 것'으로 
 const QUICK_MS = 1800;        // 이보다 짧으면 '알고 넘김'
 const MAX_DWELL_MS = 30000;   // 한 장당 머문 시간 상한(화면 켜두고 딴짓 대비)
 const HOUR = 3600e3, DAY = 24 * HOUR;
+const HOT_RATE = 0.5;         // 예상토픽(엑셀에서 토픽명이 빨간색)을 먼저 뽑을 확률
 const RECENT_MAX = 80;        // 최근 본 카드는 이 장수 동안 다시 안 나옴
 
 const $ = s => document.querySelector(s);
@@ -153,12 +154,19 @@ function pick() {
     if (r >= 1) due.push([c, weight(c, st) * Math.min(r, 4)]);
     else if (st.last + st.iv - now < aheadLeft) { aheadLeft = st.last + st.iv - now; ahead = c; }
   }
-  // 복습할 게 쌓일수록 복습 비중을 높인다(50%~85%)
-  const pDue = !due.length ? 0 : !fresh.length ? 1 : Math.min(0.85, 0.5 + due.length / 200);
-  if (Math.random() < pDue) return wpick(due);
-  if (fresh.length) return wpick(fresh);
+  // 예상토픽: 볼 때가 된 것(안 본 것 + 복습할 것)이 있으면 HOT_RATE 확률로 그 안에서만 고른다
+  const hot = l => l.filter(([c]) => c.p);
+  const hotDue = hot(due), hotFresh = hot(fresh);
+  if ((hotDue.length || hotFresh.length) && Math.random() < HOT_RATE) return pickFrom(hotDue, hotFresh);
+  if (due.length || fresh.length) return pickFrom(due, fresh);
   if (ahead) return ahead;                           // 전부 봤고 복습할 것도 없음 → 가장 임박한 것
   return pool[rand(pool.length)];
+}
+
+function pickFrom(due, fresh) {
+  // 복습할 게 쌓일수록 복습 비중을 높인다(50%~85%)
+  const pDue = !due.length ? 0 : !fresh.length ? 1 : Math.min(0.85, 0.5 + due.length / 200);
+  return wpick(Math.random() < pDue ? due : fresh);
 }
 
 // 카드에서 벗어날 때 행동으로 자동 판단
@@ -238,7 +246,7 @@ function renderCard(c) {
   el.style.setProperty('--h', hue(c.s));
   const group = c.g && c.g !== c.t ? `<span>${esc(c.g)}</span>` : '';
   el.innerHTML =
-    `<div class="meta"><span class="chip">${esc(c.s)}</span>${group}${c.x ? '<span class="badge">기출</span>' : ''}</div>` +
+    `<div class="meta"><span class="chip">${esc(c.s)}</span>${group}${c.p ? '<span class="badge hot">예상</span>' : ''}${c.x ? '<span class="badge">기출</span>' : ''}</div>` +
     `<h2 class="title">${esc(c.t)}</h2>` +
     (c.d ? `<p class="def">${rich(c.d)}</p>` : '') +
     (c.k ? `<div class="kw"><span class="kw-label">두음·키워드</span>${rich(c.k, false)}</div>` : '') +

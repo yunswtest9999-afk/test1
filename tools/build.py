@@ -106,6 +106,13 @@ def rich(cell):
     return mstrip(s.replace("\r\n", "\n"))
 
 
+def all_red(cell):
+    """셀 글자 전체가 빨간색인지(예상토픽 표시). 공백은 무시"""
+    s = rich(cell)
+    rest = re.sub(r"\uE000[^\uE002]*r[^\uE002]*\uE002[^\uE001]*\uE001", "", s)
+    return bool(plain(s).strip()) and not plain(rest).strip()
+
+
 def one_line(s):
     return re.sub(r"\s+", " ", s).strip()
 
@@ -230,6 +237,7 @@ def read_cards(xlsx):
                     "s": label, "g": group, "t": title,
                     "d": extract_def(rbody), "b": rbody, "n": R(ni), "k": R(ki),
                     "x": 1 if EXAM.search(title + " " + body[:200]) else 0,
+                    "p": 1 if ti < len(r) and all_red(r[ti]) else 0,  # 심화토픽명이 빨간색 = 예상토픽
                 })
                 n += 1
 
@@ -304,7 +312,7 @@ def main():
     cards, stats = read_cards(a.xlsx)
     for k, v in stats.items():
         print(f"  {k:8s} {v:5d}")
-    print(f"  합계     {len(cards):5d}")
+    print(f"  합계     {len(cards):5d}  (예상토픽 {sum(c.get('p', 0) for c in cards)})")
 
     data = {"version": os.path.basename(a.xlsx), "cards": cards}
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
